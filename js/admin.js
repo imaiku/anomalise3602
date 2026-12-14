@@ -9708,7 +9708,7 @@ async function generateCapaianReportDataT2(gelombang = 1) {
   let fromSls = 0;
   let hasMoreSls = true;
   while (hasMoreSls) {
-    const { data, error } = await db.from('user_sls_termin2').select('user_id, kode_sls').eq('status', 'aktif').range(fromSls, fromSls + 999);
+    const { data, error } = await db.from('user_sls_termin2').select('user_id, kode_sls, user_id_asal').eq('status', 'aktif').range(fromSls, fromSls + 999);
     if (!error && data && data.length > 0) {
       userSlsT2 = userSlsT2.concat(data);
       if (data.length < 1000) hasMoreSls = false;
@@ -9719,9 +9719,11 @@ async function generateCapaianReportDataT2(gelombang = 1) {
   }
 
   const userSlsMap = {};
+  const userAsalMap = {};
   userSlsT2.forEach(us => {
     if (!userSlsMap[us.user_id]) userSlsMap[us.user_id] = [];
-    userSlsMap[us.user_id].push(us.kode_sls);
+    userSlsMap[us.user_id].push(String(us.kode_sls).trim());
+    if (us.user_id_asal) userAsalMap[us.user_id] = us.user_id_asal;
   });
 
   // Ambil capaian_termin2
@@ -9745,11 +9747,12 @@ async function generateCapaianReportDataT2(gelombang = 1) {
   const targetMap = {};
   const slsSelesaiMap = {};
   capaianT2.forEach(c => {
-    prelistMap[c.kode_subsls] = c[`prelist${gelombang}`] || 0;
-    baruMap[c.kode_subsls] = c[`baru${gelombang}`] || 0;
-    hasilMap[c.kode_subsls] = c[`hasilverif${gelombang}`] || 0;
-    targetMap[c.kode_subsls] = c.targetsls || 0;
-    slsSelesaiMap[c.kode_subsls] = c[`sls_selesai${gelombang}`] || 0;
+    const code = String(c.kode_subsls || '').trim();
+    prelistMap[code] = c[`prelist${gelombang}`] || 0;
+    baruMap[code] = c[`baru${gelombang}`] || 0;
+    hasilMap[code] = c[`hasilverif${gelombang}`] || 0;
+    targetMap[code] = c.targetsls || 0;
+    slsSelesaiMap[code] = c[`sls_selesai${gelombang}`] || 0;
   });
 
   // Ambil PML-PPL dengan paginasi penuh
@@ -9768,9 +9771,20 @@ async function generateCapaianReportDataT2(gelombang = 1) {
   }
 
   const pmlToPpl = {};
+  const pplToPml = {};
   relations.forEach(r => {
     if (!pmlToPpl[r.pml_id]) pmlToPpl[r.pml_id] = new Set();
     pmlToPpl[r.pml_id].add(r.ppl_id);
+    pplToPml[r.ppl_id] = r.pml_id;
+  });
+
+  // Hubungkan PPL pengganti (user_id_asal) ke PML pembinanya agar tidak jatuh ke TANPA PML
+  Object.keys(userAsalMap).forEach(pplId => {
+    const asalId = userAsalMap[pplId];
+    const pmlId = pplToPml[asalId];
+    if (pmlId && pmlToPpl[pmlId]) {
+      pmlToPpl[pmlId].add(pplId);
+    }
   });
 
   // Ambil data profiles (PML & PPL) dengan paginasi penuh
@@ -9795,8 +9809,9 @@ async function generateCapaianReportDataT2(gelombang = 1) {
     profileMap[p.id] = p;
   });
 
-  // Filter hanya petugas (PML & PPL) yang eligible pada gelombang yang dipilih
-  const pmlUsers = allOfficers.filter(u => u.role === 'pml' && eligibleOfficerIds.has(u.id));
+  // Gunakan seluruh PML agar PPL yang eligible di gelombang ini tetap tampil di bawah PML aslinya
+  // meskipun PML tersebut baru eligible di gelombang berikutnya.
+  const pmlUsers = allOfficers.filter(u => u.role === 'pml');
   const pplUsers = allOfficers.filter(u => u.role === 'ppl' && eligibleOfficerIds.has(u.id));
 
   const getProfileKec = (id) => {
@@ -9844,9 +9859,9 @@ async function generateCapaianReportDataT2(gelombang = 1) {
     let pmlSlsSelesaiSum = 0;
     let hasVisiblePpl = false;
 
-    // Urutkan PPL di bawah PML ini berdasarkan Kode Kec, lalu Nama PPL
+    // Urutkan PPL di bawah PML ini yang eligible pada gelombang yang dipilih
     const sortedPplIds = pplIds
-      .filter(id => profileMap[id])
+      .filter(id => profileMap[id] && profileMap[id].role === 'ppl' && eligibleOfficerIds.has(id))
       .sort((a, b) => {
         const kecA = getProfileKec(a) || '999';
         const kecB = getProfileKec(b) || '999';
@@ -9859,7 +9874,7 @@ async function generateCapaianReportDataT2(gelombang = 1) {
       const ppl = profileMap[pplId];
       if (!ppl) return;
       renderedPplIds.add(ppl.id);
-      const codes = [...(userSlsMap[ppl.id] || [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const codes = Array.from(new Set(userSlsMap[ppl.id] || [])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
       if (codes.length === 0) {
         excelRows.push({
@@ -9958,7 +9973,7 @@ async function generateCapaianReportDataT2(gelombang = 1) {
     let unmappedSlsSelesaiSum = 0;
 
     remainingPpls.forEach(ppl => {
-      const codes = [...(userSlsMap[ppl.id] || [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const codes = Array.from(new Set(userSlsMap[ppl.id] || [])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       codes.forEach(code => {
         const prelist = prelistMap[code] || 0;
         const baru = baruMap[code] || 0;
