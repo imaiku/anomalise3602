@@ -9809,6 +9809,27 @@ async function generateCapaianReportDataT2(gelombang = 1) {
     profileMap[p.id] = p;
   });
 
+  // Format nama & email garis miring (PPL Asal/PPL Pengganti) pada seluruh wilayah tugas pasangan penggantian
+  const pplDisplayMap = {};
+  const pairGroups = {};
+  userSlsT2.forEach(us => {
+    if (us.user_id_asal && us.user_id_asal !== us.user_id) {
+      if (!pairGroups[us.user_id_asal]) pairGroups[us.user_id_asal] = new Set([us.user_id_asal]);
+      pairGroups[us.user_id_asal].add(us.user_id);
+    }
+  });
+  Object.values(pairGroups).forEach(groupSet => {
+    const ids = Array.from(groupSet).filter(id => profileMap[id]);
+    if (ids.length < 2) return;
+    const display = {
+      nama: ids.map(id => profileMap[id].nama).filter(Boolean).join('/'),
+      email: ids.map(id => profileMap[id].email_ref || '—').join('/')
+    };
+    ids.forEach(id => { pplDisplayMap[id] = display; });
+  });
+  const getPplNama = (ppl) => pplDisplayMap[ppl.id]?.nama || ppl.nama;
+  const getPplEmail = (ppl) => pplDisplayMap[ppl.id]?.email || ppl.email_ref || '—';
+
   // Gunakan seluruh PML agar PPL yang eligible di gelombang ini tetap tampil di bawah PML aslinya
   // meskipun PML tersebut baru eligible di gelombang berikutnya.
   const pmlUsers = allOfficers.filter(u => u.role === 'pml');
@@ -9866,7 +9887,7 @@ async function generateCapaianReportDataT2(gelombang = 1) {
         const kecA = getProfileKec(a) || '999';
         const kecB = getProfileKec(b) || '999';
         if (kecA !== kecB) return kecA.localeCompare(kecB, undefined, { numeric: true });
-        return (profileMap[a].nama || '').localeCompare(profileMap[b].nama || '', undefined, { sensitivity: 'base' });
+        return (getPplNama(profileMap[a]) || '').localeCompare(getPplNama(profileMap[b]) || '', undefined, { sensitivity: 'base' });
       });
 
     sortedPplIds.forEach(pplId => {
@@ -9874,14 +9895,16 @@ async function generateCapaianReportDataT2(gelombang = 1) {
       const ppl = profileMap[pplId];
       if (!ppl) return;
       renderedPplIds.add(ppl.id);
+      const pplNama = getPplNama(ppl);
+      const pplEmail = getPplEmail(ppl);
       const codes = Array.from(new Set(userSlsMap[ppl.id] || [])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
       if (codes.length === 0) {
         excelRows.push({
           'Nama PML': pml.nama,
           'Email PML': pml.email_ref || '—',
-          'Nama PPL': ppl.nama,
-          'Email PPL': ppl.email_ref || '—',
+          'Nama PPL': pplNama,
+          'Email PPL': pplEmail,
           'Kode Kec': '—',
           'Kode Desa': '—',
           'Kode SLS+SubSLS': '—',
@@ -9911,8 +9934,8 @@ async function generateCapaianReportDataT2(gelombang = 1) {
           excelRows.push({
             'Nama PML': pml.nama,
             'Email PML': pml.email_ref || '—',
-            'Nama PPL': ppl.nama,
-            'Email PPL': ppl.email_ref || '—',
+            'Nama PPL': pplNama,
+            'Email PPL': pplEmail,
             'Kode Kec': code.substring(4, 7),
             'Kode Desa': code.substring(7, 10),
             'Kode SLS+SubSLS': code.substring(10, 16),
@@ -9962,7 +9985,7 @@ async function generateCapaianReportDataT2(gelombang = 1) {
       const kecA = getProfileKec(a.id) || '999';
       const kecB = getProfileKec(b.id) || '999';
       if (kecA !== kecB) return kecA.localeCompare(kecB, undefined, { numeric: true });
-      return (a.nama || '').localeCompare(b.nama || '', undefined, { sensitivity: 'base' });
+      return (getPplNama(a) || '').localeCompare(getPplNama(b) || '', undefined, { sensitivity: 'base' });
     });
 
     let unmappedPrelist = 0;
@@ -9973,6 +9996,8 @@ async function generateCapaianReportDataT2(gelombang = 1) {
     let unmappedSlsSelesaiSum = 0;
 
     remainingPpls.forEach(ppl => {
+      const pplNama = getPplNama(ppl);
+      const pplEmail = getPplEmail(ppl);
       const codes = Array.from(new Set(userSlsMap[ppl.id] || [])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       codes.forEach(code => {
         const prelist = prelistMap[code] || 0;
@@ -9991,8 +10016,8 @@ async function generateCapaianReportDataT2(gelombang = 1) {
         excelRows.push({
           'Nama PML': 'TANPA PML',
           'Email PML': '—',
-          'Nama PPL': ppl.nama,
-          'Email PPL': ppl.email_ref || '—',
+          'Nama PPL': pplNama,
+          'Email PPL': pplEmail,
           'Kode Kec': code.substring(4, 7),
           'Kode Desa': code.substring(7, 10),
           'Kode SLS+SubSLS': code.substring(10, 16),
@@ -10029,27 +10054,6 @@ async function generateCapaianReportDataT2(gelombang = 1) {
     grandTotalTargetSls += unmappedTargetSls;
     grandTotalSlsCount += unmappedSlsCount;
     grandTotalSlsSelesaiSum += unmappedSlsSelesaiSum;
-  }
-
-  // 4 Petugas Pengganti Khusus (Masing-masing 2 baris kosong untuk entri/penyesuaian manual)
-  for (let p = 1; p <= 4; p++) {
-    for (let r = 1; r <= 2; r++) {
-      excelRows.push({
-        'Nama PML': '',
-        'Email PML': '',
-        'Nama PPL': `................................................ (Petugas Pengganti ${p} - Baris ${r})`,
-        'Email PPL': '',
-        'Kode Kec': '',
-        'Kode Desa': '',
-        'Kode SLS+SubSLS': '',
-        'Prelist': '',
-        'Baru': '',
-        'Hasil Verif': '',
-        'Target SLS': '',
-        'SLS Selesai (%)': ''
-      });
-      rowTypes.push('data');
-    }
   }
 
   const grandAvgSelesai = grandTotalSlsCount > 0 ? (grandTotalSlsSelesaiSum / grandTotalSlsCount).toFixed(2) + '%' : '0%';
